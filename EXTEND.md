@@ -30,3 +30,36 @@ qvextractscore designs.qv --filter "ddg<-50" --outdir selected_pdbs
 qvextractscore designs.qv --filter "ddg<-50" --filter "charge>-10" --tag-out selected.tags
 qvextractscore designs.qv --filter "scoreX>=25" --list-only
 ```
+
+## qvseq
+
+`qvseq` extracts protein sequences from each tag in a Quiver file for one or
+more requested PDB chain IDs.
+
+Usage:
+
+```bash
+qvseq <quiver_file> --chain A
+qvseq <quiver_file> --chain A --chain B --format tsv
+qvseq <quiver_file> --chains A,B
+```
+
+By default, output is FASTA with headers in the form `tag|chain:<chain_id>`.
+Use `--format tsv` to write `tag`, `chain`, and `sequence` columns instead.
+Unknown or non-standard residue names are written as `X`; selenomethionine
+(`MSE`) is written as `M`.
+
+Options:
+
+- `--chain`: chain ID to extract. This option may be repeated.
+- `--chains`: comma-separated chain IDs to extract.
+- `--format`: output format, either `fasta` or `tsv`. Defaults to `fasta`.
+- `--include-missing`: include requested chains with empty sequences when a tag
+  does not contain that chain.
+
+Examples:
+
+```bash
+qvseq designs.qv --chain H --chain L > antibody_chains.fasta
+qvseq designs.qv --chains A,B --format tsv > chain_sequences.tsv
+```

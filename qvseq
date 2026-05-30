@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+'''
+    This is a command-line tool to extract protein sequences from each tag in a
+    Quiver file for requested PDB chain IDs.
+
+    Usage:
+        qvseq <quiver_file> --chain A
+        qvseq <quiver_file> --chain A --chain B --format tsv
+        qvseq <quiver_file> --chains A,B
+'''
+
+import argparse
+import sys
+
+from quiver import Quiver
+
+
+AA3_TO_1 = {
+    'ALA': 'A',
+    'ARG': 'R',
+    'ASN': 'N',
+    'ASP': 'D',
+    'CYS': 'C',
+    'GLN': 'Q',
+    'GLU': 'E',
+    'GLY': 'G',
+    'HIS': 'H',
+    'ILE': 'I',
+    'LEU': 'L',
+    'LYS': 'K',
+    'MET': 'M',
+    'PHE': 'F',
+    'PRO': 'P',
+    'SER': 'S',
+    'THR': 'T',
+    'TRP': 'W',
+    'TYR': 'Y',
+    'VAL': 'V',
+    'MSE': 'M',
+}
+
+
+def parse_chain_ids(args):
+    chain_ids = []
+
+    for chain in args.chain or []:
+        chain_ids.append(chain)
+
+    for chain_group in args.chains or []:
+        chain_ids.extend(chain.strip() for chain in chain_group.split(','))
+
+    chain_ids = [chain for chain in chain_ids if chain != '']
+    if not chain_ids:
+        sys.exit('At least one chain ID must be provided with --chain or --chains')
+
+    for chain in chain_ids:
+        if len(chain) != 1:
+            sys.exit(f'Chain ID must be one character, got "{chain}"')
+
+    return list(dict.fromkeys(chain_ids))
+
+
+def sequences_by_chain(pdb_lines, requested_chains):
+    requested_chains = set(requested_chains)
+    sequences = {chain: [] for chain in requested_chains}
+    seen_residues = set()
+
+    for line in pdb_lines:
+        if not line.startswith(('ATOM', 'HETATM')):
+            continue
+        if len(line) < 27:
+            continue
+
+        resname = line[17:20].strip()
+        if line.startswith('HETATM') and resname not in AA3_TO_1:
+            continue
+
+        chain = line[21]
+        if chain not in requested_chains:
+            continue
+
+        residue_id = (chain, line[22:26], line[26])
+        if residue_id in seen_residues:
+            continue
+
+        seen_residues.add(residue_id)
+        sequences[chain].append(AA3_TO_1.get(resname, 'X'))
+
+    return {chain: ''.join(sequence) for chain, sequence in sequences.items()}
+
+
+def print_fasta(tag, chain, sequence):
+    print(f'>{tag}|chain:{chain}')
+    print(sequence)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Extract chain sequences from each tag in a Quiver file')
+    parser.add_argument('quiver_file', help='the Quiver file to extract sequences from')
+    parser.add_argument('--chain', action='append', help='PDB chain ID to extract. May be repeated')
+    parser.add_argument('--chains', action='append', help='comma-separated PDB chain IDs to extract')
+    parser.add_argument('--format', choices=['fasta', 'tsv'], default='fasta',
+                        help='output format (default: fasta)')
+    parser.add_argument('--include-missing', action='store_true',
+                        help='include requested chains with empty sequences')
+    args = parser.parse_args()
+
+    chain_ids = parse_chain_ids(args)
+    qv = Quiver(args.quiver_file, 'r')
+
+    if args.format == 'tsv':
+        print('tag\tchain\tsequence')
+
+    for tag in qv.get_tags():
+        sequences = sequences_by_chain(qv.get_pdblines(tag), chain_ids)
+        for chain in chain_ids:
+            sequence = sequences.get(chain, '')
+            if sequence == '' and not args.include_missing:
+                continue
+            if args.format == 'tsv':
+                print(f'{tag}\t{chain}\t{sequence}')
+            else:
+                print_fasta(tag, chain, sequence)
+
+
+if __name__ == '__main__':
+    main()

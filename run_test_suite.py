@@ -443,6 +443,34 @@ def test_qvrename(basedir):
     os.chdir(f'{basedir}')
     os.system(f'rm -r {basedir}/test/do_qvrename')
 
+def test_qvseq(basedir):
+    '''
+        Test that qvseq extracts the requested chain sequences for each Quiver
+        tag.
+    '''
+
+    os.chdir(f'{basedir}/test')
+    os.system('mkdir -p do_qvseq')
+    os.chdir('do_qvseq')
+
+    os.system(f'{basedir}/qvfrompdbs {basedir}/test/input_for_tests/tinyinterface.pdb > test.qv')
+    os.system(f'{basedir}/qvseq test.qv --chain A --chain B --format tsv > sequences.tsv')
+
+    with open('sequences.tsv', 'r') as f:
+        lines = [line.strip().split('\t') for line in f.readlines()]
+
+    expected = [
+        ['tag', 'chain', 'sequence'],
+        ['tinyinterface', 'A', 'LQV'],
+        ['tinyinterface', 'B', 'VVF'],
+    ]
+
+    if lines != expected:
+        raise TestFailed(f'qvseq did not return the expected chain sequences: {lines}')
+
+    os.chdir(f'{basedir}')
+    os.system(f'rm -r {basedir}/test/do_qvseq')
+
 #### Main
 ###############################
 
@@ -531,6 +559,20 @@ try :
 except TestFailed as e:
     print(f"Test with name test_qvrename failed with error: {e}")
     os.system(f'rm -r {basedir}/test/do_qvrename')
+    total  += 1
+
+print('\n')
+
+# qvseq Test
+print(f'Running qvseq test')
+try:
+    test_qvseq(basedir)
+    print(f'Passed qvseq test')
+    passed += 1
+    total  += 1
+except TestFailed as e:
+    print(f"Test with name test_qvseq failed with error: {e}")
+    os.system(f'rm -r {basedir}/test/do_qvseq')
     total  += 1
 
 print('\n')

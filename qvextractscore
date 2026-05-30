@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+'''
+    This is a command-line tool to extract PDB files from a Quiver file
+    based on QV_SCORE filters.
+
+    Usage:
+        qvextractscore <quiver_file> --filter "ddg<-50" [--filter "charge>-10"] [--outdir outdir]
+        qvextractscore <quiver_file> --filter "scoreX>=25" --list-only
+'''
+
+import argparse
+import os
+import re
+import sys
+
+from quiver import Quiver
+
+FILTER_RE = re.compile(r'^(?P<key>[A-Za-z0-9_.-]+)\s*(?P<op><=|>=|==|!=|<|>)\s*(?P<val>-?\d+(?:\.\d+)?(?:[eE]-?\d+)?)$')
+
+
+def parse_filter(expr: str):
+    match = FILTER_RE.match(expr.strip())
+    if not match:
+        raise ValueError(f'Invalid filter: "{expr}" (expected like key<1.23 or key>=-5)')
+    key = match.group('key')
+    op = match.group('op')
+    val = float(match.group('val'))
+    return key, op, val
+
+
+def check_filter(score_map, filt):
+    key, op, val = filt
+    if key not in score_map:
+        return False
+    sval = score_map[key]
+    if sval is None:
+        return False
+    try:
+        sval = float(sval)
+    except Exception:
+        return False
+
+    if op == '<':
+        return sval < val
+    if op == '<=':
+        return sval <= val
+    if op == '>':
+        return sval > val
+    if op == '>=':
+        return sval >= val
+    if op == '==':
+        return sval == val
+    if op == '!=':
+        return sval != val
+    return False
+
+
+def parse_scores(qvfile):
+    tags_in_order = []
+    score_map = {}
+    with open(qvfile, 'r') as f:
+        for line in f:
+            if not line.startswith('QV_SCORE'):
+                continue
+            splits = line.split()
+            if len(splits) < 3:
+                continue
+            tag = splits[1]
+            score_str = splits[2]
+            scores = {}
+            for entry in score_str.split('|'):
+                if '=' not in entry:
+                    continue
+                k, v = entry.split('=', 1)
+                if v == '':
+                    scores[k] = None
+                else:
+                    try:
+                        scores[k] = float(v)
+                    except Exception:
+                        scores[k] = None
+            tags_in_order.append(tag)
+            score_map[tag] = scores
+    return tags_in_order, score_map
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Extract PDB files from a Quiver file by QV_SCORE filters')
+    parser.add_argument('quiver_file', help='the Quiver file to extract PDB files from')
+    parser.add_argument('--filter', action='append', required=True,
+                        help='filter in the form key<value, key>=value, key==value, etc. (repeatable)')
+    parser.add_argument('--outdir', default='.', help='output directory for PDB files (default: .)')
+    parser.add_argument('--list-only', action='store_true', help='only print matching tags, do not extract PDBs')
+    parser.add_argument('--tag-out', help='write matching tags to this file (one tag per line)')
+    args = parser.parse_args()
+
+    filters = []
+    for expr in args.filter:
+        try:
+            filters.append(parse_filter(expr))
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            sys.exit(2)
+
+    tags_in_order, score_map = parse_scores(args.quiver_file)
+    if not tags_in_order:
+        print('No QV_SCORE lines found in Quiver file', file=sys.stderr)
+        sys.exit(1)
+
+    matched_tags = []
+    for tag in tags_in_order:
+        scores = score_map.get(tag, {})
+        if all(check_filter(scores, f) for f in filters):
+            matched_tags.append(tag)
+
+    if args.list_only:
+        for tag in matched_tags:
+            print(tag)
+        if args.tag_out:
+            with open(args.tag_out, 'w') as f:
+                for tag in matched_tags:
+                    f.write(f'{tag}\n')
+        return
+
+    if not matched_tags:
+        print('No tags matched the provided filters', file=sys.stderr)
+        return
+
+    if args.tag_out:
+        with open(args.tag_out, 'w') as f:
+            for tag in matched_tags:
+                f.write(f'{tag}\n')
+
+    os.makedirs(args.outdir, exist_ok=True)
+
+    qv = Quiver(args.quiver_file, 'r')
+    extracted = 0
+    for tag in matched_tags:
+        outfn = os.path.join(args.outdir, f'{tag}.pdb')
+        if os.path.exists(outfn):
+            print(f'File {outfn} already exists, skipping')
+            continue
+        try:
+            lines = qv.get_pdblines(tag)
+        except SystemExit as exc:
+            print(str(exc), file=sys.stderr)
+            continue
+        with open(outfn, 'w') as f:
+            for line in lines:
+                f.write(line)
+        extracted += 1
+
+    print(f'Successfully extracted {extracted} PDB files from {args.quiver_file}')
+
+
+if __name__ == '__main__':
+    main()
